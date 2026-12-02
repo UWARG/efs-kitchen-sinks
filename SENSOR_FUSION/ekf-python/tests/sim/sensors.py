@@ -7,7 +7,7 @@ from tests.sim.trajectory import Trajectory
 
 class SensorSimulator:
     """
-    Simulates IMU and Magnetometer readings by transforming inertial trajectory states 
+    Simulates IMU and Magnetometer and Baro readings by transforming inertial trajectory states 
     into the body frame and applying biases and additive Gaussian noise.
     """
 
@@ -29,6 +29,9 @@ class SensorSimulator:
         gps_position_cov: float = 0,       # m^2
         gps_velocity_cov: float = 0,       # (m/s)^2
 
+        # Baro random noise
+        baro_height_cov: float =0,         # m^2
+
         # Inertial reference values
         gravity_inertial: NDArray[np.float64] = GRAVITY_INERTIAL,
         magnetometer_inertial: NDArray[np.float64] = MAGNETOMETER_INERTIAL,
@@ -46,12 +49,14 @@ class SensorSimulator:
         self.seed: int = seed if seed is not None else int(np.random.randint(0, np.iinfo(np.int32).max))
         self.rng = np.random.default_rng(self.seed)
         self.gps_rng = np.random.default_rng(self.seed + 1)
-
+        self.baro_rng = np.random.default_rng(self.seed + 2)
+    
         self.gyro_cov_mat: NDArray[np.float64] = np.eye(3) * gyro_cov
         self.accel_cov_mat: NDArray[np.float64] = np.eye(3) * accel_cov
         self.magnetometer_cov_mat: NDArray[np.float64] = np.eye(3) * magnetometer_cov
         self.gps_position_cov_mat: NDArray[np.float64] = np.eye(3) * gps_position_cov
         self.gps_velocity_cov_mat: NDArray[np.float64] = np.eye(3) * gps_velocity_cov
+        self.baro_height_cov: float = baro_height_cov
         
         # Initialize bias covariance matrices and pick constant offsets
         gyro_bias_cov_mat = np.eye(3) * gyro_bias_cov
@@ -117,3 +122,12 @@ class SensorSimulator:
             gps_velocity += to_col_vector(self.gps_rng.multivariate_normal(np.zeros(3), self.gps_velocity_cov_mat), 3)
 
         return gps_position, gps_velocity
+
+    def get_baro_readings(self, t: float):
+        disp_i, _, _, _, _ =self.traj.get_state(t)
+        baro_height = -float(disp_i[2, 0])
+
+        if self.baro_height_cov > 0:
+            baro_height += float(self.baro_rng.normal(0.0, np.sqrt(self.baro_height_cov)))
+            
+        return baro_height
