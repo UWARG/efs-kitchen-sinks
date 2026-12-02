@@ -44,11 +44,16 @@ class INS_ESMEKF:
             magnetometer_bias_cov: np.float64 = np.float64(0.0),
             gps_position_cov: np.float64 = np.float64(0.0),
             gps_velocity_cov: np.float64 = np.float64(0.0),
+            baro_height_cov: np.float64 = np.float64(0.0),
 
             # Mahalanobis Gating Threshold (tunable), chi-squared with 3 DOF at 99.9% confidence
             magnetometer_gate_threshold: np.float64 = np.float64(16.27),
             gps_position_gate_threshold: np.float64 = np.float64(16.27),
             gps_velocity_gate_threshold: np.float64 = np.float64(16.27),
+
+            # Mahalanobis Gating Threshold (tunable), chi-squared with 1 DOF at 99.9% confidence
+            baro_height_gate_threshold: np.float64 = np.float64(10.83),
+
 
             # Initial Covariance Estimates (tunable)
             p_init_att: float = 0.1,
@@ -90,6 +95,7 @@ class INS_ESMEKF:
         self.magnetometer_bias_cov_mat: NDArray[np.float64] = np.eye(3, dtype=np.float64) * np.float64(magnetometer_bias_cov)
         self.gps_position_cov_mat: NDArray[np.float64] = np.eye(3, dtype=np.float64) * np.float64(gps_position_cov)
         self.gps_velocity_cov_mat: NDArray[np.float64] = np.eye(3, dtype=np.float64) * np.float64(gps_velocity_cov)
+        self.baro_height_cov_mat: NDArray[np.float64] = np.eye(1, dtype=np.float64) * np.float64(baro_height_cov)
 
         # EKF
         # small_angle_error = self.error_state[0:3]
@@ -112,6 +118,7 @@ class INS_ESMEKF:
         self.magnetometer_gate_threshold = magnetometer_gate_threshold
         self.gps_position_gate_threshold = gps_position_gate_threshold
         self.gps_velocity_gate_threshold = gps_velocity_gate_threshold
+        self.baro_height_gate_threshold = baro_height_gate_threshold
 
         # environmental constants, magnetometer field (e.g. from WMM) must be in the same units as the magnetometer readings
         self.gravity_inertial = to_col_vector(gravity_inertial, 3)
@@ -340,6 +347,37 @@ class INS_ESMEKF:
             H=H,
             R=self.gps_velocity_cov_mat,
             gate_threshold=self.gps_velocity_gate_threshold
+        )
+
+    def correction_baro_height(
+            self,
+            baro_height_new: NDArray[np.float64],
+        ):
+        # ------------------------------------------------------------------
+        # 1. Update Measurements
+        # ------------------------------------------------------------------
+        self.measurements.update_baro(baro_height_new)
+
+        # ------------------------------------------------------------------
+        # 2. Innovation
+        # ------------------------------------------------------------------
+        baro_predicted = -self.nominal_state.displacement_new[2, 0]     # height up = -p_D
+        innovation = np.array([[self.measurements.baro_height_new - baro_predicted]], dtype=float)    
+        
+        # ------------------------------------------------------------------
+        # 3. Measurement Observation Matrix
+        # ------------------------------------------------------------------
+        H = np.zeros(shape=(1, self.ERROR_STATE_SZ), dtype=float)
+        H[0, 8] = -1.0
+
+        # ------------------------------------------------------------------
+        # 4. Kalman Update step
+        # ------------------------------------------------------------------
+        self._apply_update(
+            y=innovation,
+            H=H,
+            R=self.baro_height_cov_mat,
+            gate_threshold=self.baro_height_gate_threshold
         )
 
     def _apply_update(
