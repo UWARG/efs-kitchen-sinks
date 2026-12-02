@@ -55,6 +55,7 @@ def _build_sim_and_ekf(sensor_params: SensorParams, sim_params: ConstantSimParam
         magnetometer_bias_cov=sensor_params.magnetometer_bias_cov,
         gps_position_cov=sensor_params.gps_position_cov,
         gps_velocity_cov=sensor_params.gps_velocity_cov,
+        baro_height_cov=sensor_params.baro_height_cov,
         gravity_inertial=sim_params.gravity_iframe,
         magnetometer_inertial=sim_params.mag_field_iframe,
         normalize_magnetometer=False,
@@ -79,9 +80,11 @@ def _build_sim_and_ekf(sensor_params: SensorParams, sim_params: ConstantSimParam
         magnetometer_bias_cov=BIAS_RANDOM_WALK_COV if sensor_params.magnetometer_bias_cov > 0 else 0.0,
         gps_position_cov=sensor_params.gps_position_cov,
         gps_velocity_cov=sensor_params.gps_velocity_cov,
+        baro_height_cov=sensor_params.baro_height_cov,
         magnetometer_gate_threshold=1000.0,
         gps_position_gate_threshold=1000.0,
         gps_velocity_gate_threshold=1000.0,
+        baro_height_gate_threshold=1000.0,
         p_init_att=0.1,
         p_init_vel=0.1,
         p_init_pos=0.1,
@@ -106,6 +109,7 @@ def _build_grapher(title: str, sensor_params: SensorParams, sim_params: Constant
             "mag_bias_cov": sensor_params.magnetometer_bias_cov,
             "gps_pos_var": sensor_params.gps_position_cov,
             "gps_vel_var": sensor_params.gps_velocity_cov,
+            "baro_var": sensor_params.baro_height_cov,
         },
     )
 
@@ -335,12 +339,14 @@ def test_ins_full_correction_constant_rotation(plots_dir):
     assert_covariance_valid(ekf.P)
 
 
-def _run_gps_mag_loop(trajectory, simulator, ekf, grapher, sim_params: ConstantSimParams, gps_period: float):
+def _run_gps_mag_loop(trajectory, simulator, ekf, grapher, sim_params: ConstantSimParams, gps_period: float, baro_period: float | None = None):
     """
     IMU propagation and magnetometer correction every step, GPS position and velocity correction every gps_period seconds.
+    If baro_period is given, also a barometer height correction every baro_period seconds.
     """
     delta_t = sim_params.delta_t
     steps_per_gps = int(round(gps_period / delta_t))
+    steps_per_baro = int(round(baro_period / delta_t)) if baro_period is not None else None
     fmt_vec = lambda v: "[" + " ".join(f"{x:8.4f}" for x in v.flatten()) + "]"
 
     for step, curr_time in enumerate(np.arange(delta_t, sim_params.duration + delta_t, delta_t), start=1):
@@ -352,6 +358,9 @@ def _run_gps_mag_loop(trajectory, simulator, ekf, grapher, sim_params: ConstantS
             gps_position, gps_velocity = simulator.get_gps_readings(curr_time)
             ekf.correction_gps_position(gps_position_new=gps_position)
             ekf.correction_gps_velocity(gps_velocity_new=gps_velocity)
+
+        if steps_per_baro is not None and step % steps_per_baro == 0:
+            ekf.correction_baro_height(baro_height_new=simulator.get_baro_readings(curr_time))
 
         _collect(grapher, trajectory, ekf, curr_time)
 
@@ -485,4 +494,61 @@ def test_ins_gps_mag_high_rate_rotation(plots_dir):
     assert attitude_rms_deg < 0.5
     assert velocity_rms < 0.075
     assert displacement_rms < 0.25
+    _assert_filter_consistent(trajectory, ekf, sim_params.duration)
+
+
+def test_ins_gps_mag_baro_height(plots_dir):
+    """
+    BAROMETER: Same flight as test 5 with gyro + accel, magnetometer every step and GPS at 10 Hz, run twice with the same
+    seed: without the barometer, then with the barometer at 25 Hz. The barometer is much less noisy than GPS position
+    (sigma 0.1 m vs 2 m), so with it the height (z) error must be lower. Because the seed is the same, the IMU,
+    magnetometer and GPS noise are identical in both runs and the only difference is the barometer.
+    """
+    sensor_params = SensorParams(
+        gyro_cov=1e-4, accel_cov=1e-3, magnetometer_cov=1e-4,
+        gyro_bias_cov=0, accel_bias_cov=0, magnetometer_bias_cov=0,
+        gps_position_cov=4.0, gps_velocity_cov=0.01,
+        baro_height_cov=0.01,
+    )
+
+    sim_params = ConstantSimParams(
+        delta_t=0.01, duration=100.0,
+        displacement_initial_iframe=np.zeros((3, 1)),
+        velocity_initial_iframe=np.array([[1.0], [0.0], [0.0]]),
+        quaternion_initial_iframe=np.array([[1.0], [0.0], [0.0], [0.0]]),
+        accel_constant_iframe=np.array([[0.2], [0.1], [-0.05]]),
+        angular_vel_constant_iframe=np.array([[0.1], [0.1], [np.pi / 4]]),
+        gravity_iframe=GRAVITY_INERTIAL, mag_field_iframe=MAGNETOMETER_INERTIAL
+    )
+
+    # Run 1: without the barometer
+    trajectory, simulator, ekf = _build_sim_and_ekf(sensor_params, sim_params)
+    grapher_no_baro = _build_grapher("INS_ESMEKF: (8)test_ins_gps_mag_baro_height (without baro)", sensor_params, sim_params)
+    _run_gps_mag_loop(trajectory, simulator, ekf, grapher_no_baro, sim_params, gps_period=0.1)
+    grapher_no_baro.save_and_show(output_dir=plots_dir, filename="8_ins_gps_mag_no_baro.png")
+
+    # Run 2: same seed, with the barometer at 25 Hz
+    trajectory, simulator, ekf = _build_sim_and_ekf(sensor_params, sim_params)
+    grapher_baro = _build_grapher("INS_ESMEKF: (8)test_ins_gps_mag_baro_height (with baro)", sensor_params, sim_params)
+    _run_gps_mag_loop(trajectory, simulator, ekf, grapher_baro, sim_params, gps_period=0.1, baro_period=0.04)
+    grapher_baro.save_and_show(output_dir=plots_dir, filename="8_ins_gps_mag_baro.png")
+
+    # Errors over the second half of the run, once the filter has converged
+    attitude_rms_deg, velocity_rms, displacement_rms = _rms_errors(grapher_baro, t_start=sim_params.duration / 2)
+    print(f"RMS errors -> attitude: {attitude_rms_deg:.4f} deg | velocity: {velocity_rms:.4f} m/s | displacement: {displacement_rms:.4f} m")
+
+    # Height (z) RMS error of each run, from the data the graphers collected
+    def height_rms(grapher):
+        times = np.array(grapher.times)
+        window = times >= sim_params.duration / 2
+        z_errors = np.array(grapher.est_displacements)[:, 2] - np.array(grapher.gt_displacements)[:, 2]
+        return float(np.sqrt(np.mean(z_errors[window]**2)))
+
+    height_rms_no_baro = height_rms(grapher_no_baro)
+    height_rms_baro = height_rms(grapher_baro)
+    print(f"RMS height error -> without baro: {height_rms_no_baro:.4f} m | with baro: {height_rms_baro:.4f} m")
+
+    # The barometer must make the height better than GPS alone, and better than the barometer's own noise (0.1 m)
+    assert height_rms_baro < height_rms_no_baro
+    assert height_rms_baro < 0.1
     _assert_filter_consistent(trajectory, ekf, sim_params.duration)
