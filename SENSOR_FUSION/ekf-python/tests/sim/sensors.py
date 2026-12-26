@@ -30,7 +30,7 @@ class SensorSimulator:
         gps_velocity_cov: float = 0,       # (m/s)^2
 
         # Baro random noise
-        baro_height_cov: float =0,         # m^2
+        baro_height_cov: float = 0,         # m^2
 
         # Inertial reference values
         gravity_inertial: NDArray[np.float64] = GRAVITY_INERTIAL,
@@ -124,7 +124,7 @@ class SensorSimulator:
         return gps_position, gps_velocity
 
     def get_baro_readings(self, t: float):
-        disp_i, _, _, _, _ =self.traj.get_state(t)
+        disp_i, _, _, _, _ = self.traj.get_state(t)
         baro_height = -float(disp_i[2, 0])
 
         if self.baro_height_cov > 0:

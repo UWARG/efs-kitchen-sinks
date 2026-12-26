@@ -36,7 +36,6 @@ class Measurements:
         self.gyro_bias_accumulated: NDArray[np.float64] = np.zeros((3, 1))
         self.accel_bias_accumulated: NDArray[np.float64] = np.zeros((3, 1))
         self.mag_bias_accumulated: NDArray[np.float64] = np.zeros((3, 1))
-        self.baro_bias_accumulated: float = 0.0
 
     def update_gyro(self, gyro_new: NDArray[np.float64]):
         self.gyro_prev = self.gyro_new
@@ -50,9 +49,9 @@ class Measurements:
         self.mag_prev = self.mag_new
         self.mag_new = to_col_vector(mag_new, 3) - self.mag_bias_accumulated
 
-    def update_baro(self, baro_new: float):
+    def update_baro(self, baro_height_new: float):
         self.baro_height_prev = self.baro_height_new
-        self.baro_height_new =float(baro_new) - self.baro_bias_accumulated
+        self.baro_height_new = float(baro_height_new) 
 
     # GPS has no bias state, position and velocity are both in the inertial frame
     def update_gps_position(self, gps_position_new: NDArray[np.float64]):

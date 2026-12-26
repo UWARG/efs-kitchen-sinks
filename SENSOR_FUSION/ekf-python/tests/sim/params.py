@@ -19,7 +19,7 @@ class SensorParams:
     gps_position_cov: float = 0.0  # m^2
     gps_velocity_cov: float = 0.0  # (m/s)^2
 
-    #Baro random noise variances
+    # Baro random noise variances
     baro_height_cov: float = 0.0 # m^2
 
 @dataclass

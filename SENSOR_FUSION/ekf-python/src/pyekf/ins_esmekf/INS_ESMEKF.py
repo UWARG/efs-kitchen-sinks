@@ -75,6 +75,7 @@ class INS_ESMEKF:
             mag_initial=mag_initial,
             gps_position_initial=displacement_initial,
             gps_velocity_initial=velocity_initial,
+            baro_height_initial=-float(to_col_vector(displacement_initial, 3)[2, 0]),
         )
 
         # Nominal State
@@ -105,7 +106,7 @@ class INS_ESMEKF:
         # accelerometer_bias = self.error_state[12:15]
         # magnetometer_bias = self.error_state[15:18]
         self.error_state = np.zeros((self.ERROR_STATE_SZ, 1), dtype=np.float64) # strictly here for logging, last error state before reset
-        self.kalman_gain = np.zeros((self.ERROR_STATE_SZ, 3), dtype=np.float64) # strictly here for logging, last kalman gain used
+        self.kalman_gain = np.zeros((self.ERROR_STATE_SZ, 3), dtype=np.float64)  # strictly here for logging, 3 can change based on observation size
         self.P: NDArray[np.float64] = np.zeros((self.ERROR_STATE_SZ, self.ERROR_STATE_SZ), dtype=float) # Error State Covariance Matrix
         self.P[0:3, 0:3] = np.eye(3, dtype=np.float64) * p_init_att
         self.P[3:6, 3:6] = np.eye(3, dtype=np.float64) * p_init_vel
@@ -351,7 +352,7 @@ class INS_ESMEKF:
 
     def correction_baro_height(
             self,
-            baro_height_new: NDArray[np.float64],
+            baro_height_new: float,
         ):
         # ------------------------------------------------------------------
         # 1. Update Measurements
